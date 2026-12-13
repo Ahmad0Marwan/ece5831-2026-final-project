@@ -107,7 +107,7 @@ def discharge_time(df: pd.DataFrame) -> float:
 
 # --------------------------------------------------------------------------- the per-cycle table
 def build_cycle_table(dataset_dir: str):
-    """One row per discharge of the four cells, paired with the charge just before it.
+    """One row per discharge of every cell in C.CELLS, paired with the charge just before it.
     Returns (table, curves): curves[k] is the charging curve of table row k (NaN where unusable)."""
     meta = load_metadata(dataset_dir)
     rows, curves = [], []
@@ -134,7 +134,9 @@ def build_cycle_table(dataset_dir: str):
                 last_charge = None                  # a charge serves one discharge only
     tab = pd.DataFrame(rows)
     tab["soh_pct"] = 100.0 * tab["capacity_ah"] / C.RATED_AH
-    tab["usable"] = tab[C.FULL_CHARGE_FEATURES].notna().all(axis=1) & tab["capacity_ah"].notna()
+    lo, hi = C.CAPACITY_OK_AH
+    tab["usable"] = (tab[C.FULL_CHARGE_FEATURES].notna().all(axis=1) & tab["capacity_ah"].notna()
+                     & tab["capacity_ah"].between(lo, hi))
     return tab, np.stack(curves)
 
 
@@ -174,13 +176,22 @@ def load_prepared(results_dir: str):
     return tab, curves
 
 
+def prepared_cells(results_dir: str) -> list[str]:
+    """The cells that `prepare` wrote to results/cycles.csv, in order (so train/analyze use the same list)."""
+    path = os.path.join(results_dir, C.CYCLES_CSV)
+    if not os.path.isfile(path):
+        raise SystemExit(f"{path} not found: run `python run_all.py prepare --data ...` first.")
+    return list(pd.read_csv(path, usecols=["battery"])["battery"].drop_duplicates())
+
+
 def describe_cells(tab: pd.DataFrame) -> pd.DataFrame:
     rows = []
     for cell in C.CELLS:
         g = tab[tab.battery == cell]
         below = g[g.capacity_ah < C.RATED_AH * C.EOL_SOH / 100]
+        cutoff, ambient, load = C.CELL_INFO[cell]
         rows.append({"cell": cell, "cycles": int(len(g)), "usable": int(g.usable.sum()),
-                     "cutoff_v": C.CUTOFF_V[cell],
+                     "cutoff_v": cutoff, "ambient_c": ambient, "discharge": load,
                      "first_ah": round(float(g.capacity_ah.iloc[0]), 3), "last_ah": round(float(g.capacity_ah.iloc[-1]), 3),
                      "first_cycle_below_70pct": int(below.cycle.iloc[0]) if len(below) else None})
     return pd.DataFrame(rows)

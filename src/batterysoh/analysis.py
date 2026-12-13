@@ -14,6 +14,15 @@ from . import config as C
 # --- chart style: thin marks, hairline grid, text in ink colors, a validated blue ramp for ordered series
 INK, INK2, MUTED, GRID, AXIS = "#0b0b0b", "#52514e", "#898781", "#e1e0d9", "#c3c2b7"
 CELL_COLOR = {"B0005": "#2a78d6", "B0006": "#eb6834", "B0007": "#1baf7a", "B0018": "#eda100"}
+EXTRA_COLORS = ["#7c4dff", "#d6336c", "#0e9aa7", "#8d6e63", "#5c6bc0", "#c0ca33", "#ff7043", "#26a69a"]
+
+
+def cell_color(cell: str) -> str:
+    """The four default cells keep their colors; any other cell gets one from EXTRA_COLORS in list order."""
+    if cell in CELL_COLOR:
+        return CELL_COLOR[cell]
+    extra = [c for c in C.CELLS if c not in CELL_COLOR]
+    return EXTRA_COLORS[extra.index(cell) % len(EXTRA_COLORS)]
 MODEL_COLOR = {"linear": "#2a78d6", "ffn": "#eb6834", "cnn": "#1baf7a", "lstm": "#eda100"}
 LIGHT_BLUE, DARK_BLUE = "#86b6ef", "#184f95"
 MAIN = ["linear", "ffn", "cnn", "lstm"]
@@ -139,7 +148,7 @@ def fig_capacity_fade(T, path):
     ax.text(1, C.EOL_SOH - 1, "End-of-life criterion: 70% (1.4 Ah)", color=INK2, fontsize=8, va="top")
     for cell in C.CELLS:
         g = T[T.battery == cell]
-        ax.plot(g.cycle, g.soh_pct, color=CELL_COLOR[cell], linewidth=1.5, label=f"{cell} (cut-off {C.CUTOFF_V[cell]} V)")
+        ax.plot(g.cycle, g.soh_pct, color=cell_color(cell), linewidth=1.5, label=f"{cell} (cut-off {C.CUTOFF_V[cell]} V)")
     ax.set_xlabel("Discharge cycle"); ax.set_ylabel("State of health (100% = 2.0 Ah)")
     ax.set_yticks(range(60, 101, 10)); ax.set_yticklabels([f"{v}%" for v in range(60, 101, 10)])
     ax.legend(ncol=2, loc="upper right", labelcolor=INK2)
@@ -173,7 +182,11 @@ def fig_random_vs_unseen(R, path):
 def fig_predictions(R, P, path, best_neural):
     """Held-out predictions per cell: the linear baseline and the best neural network against the measurement."""
     plt = _plt()
-    fig, axes = plt.subplots(2, 2, figsize=(7.5, 5.2), sharey=True)
+    ncols = 2
+    nrows = (len(C.CELLS) + ncols - 1) // ncols
+    fig, axes = plt.subplots(nrows, ncols, figsize=(7.5, 2.6 * nrows), sharey=True, squeeze=False)
+    for ax in axes.ravel()[len(C.CELLS):]:
+        ax.set_visible(False)
     for ax, cell in zip(axes.ravel(), C.CELLS):
         g = P[P.battery == cell]
         ax.set_axisbelow(True); ax.grid(axis="y", color=GRID, linewidth=0.75)
@@ -184,7 +197,8 @@ def fig_predictions(R, P, path, best_neural):
         r_nn = R["models"][best_neural]["loco"]["per_cell"][cell]["mean"]["rmse"]
         ax.set_title(f"{cell} held out: linear {r_lin:.1f}, {SHORT[best_neural]} {r_nn:.1f}", fontsize=9, color=INK, loc="left")
         ax.set_xlabel("Discharge cycle")
-    axes[0, 0].set_ylabel("SoH (%)"); axes[1, 0].set_ylabel("SoH (%)")
+    for row in axes:
+        row[0].set_ylabel("SoH (%)")
     axes[0, 0].legend(loc="lower left", labelcolor=INK2)
     _save(fig, path)
 

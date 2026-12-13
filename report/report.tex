@@ -1,0 +1,178 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{url}
+
+\begin{document}
+
+\title{Predicting Battery State of Health from Charging Data:\\Neural Networks Tested on Unseen Cells}
+
+\author{\IEEEauthorblockN{Ahmad Almahaini\IEEEauthorrefmark{1}, [Teammate 2]\IEEEauthorrefmark{1}, [Teammate 3]\IEEEauthorrefmark{1}}
+\IEEEauthorblockA{\IEEEauthorrefmark{1}ECE 5831, Fall 2026\\
+Project repository: \url{https://github.com/Ahmad0Marwan/ece5831-2026-final-project}}}
+
+\maketitle
+
+\begin{abstract}
+The state of health (SoH) of a lithium-ion cell, the capacity it can still deliver as a share of its rated capacity, cannot be measured directly while the cell is in use. We estimate SoH from a single partial charging session using the NASA battery aging dataset, and we score each model on a cell it was never trained on, rather than on a random split of cycles. On four cells with leave-one-cell-out evaluation, linear regression on seven charging indicators is the best model, with a root-mean-square error (RMSE) of 2.66 SoH points; no neural network beats it. A conventional random split reports errors 1.6 to 5.8 times smaller for the same models, so it overstates how well these models would work on a new battery. The time to charge from 3.95 V to 4.05 V carries most of the health information. A quick pilot with a fifth cell reverses the ranking, with an LSTM and a convolutional network beating the linear baseline. This shows that the choice of test cells can change which model appears best.
+\end{abstract}
+
+\begin{IEEEkeywords}
+state of health, lithium-ion battery, charging data, leave-one-cell-out, neural networks, linear regression
+\end{IEEEkeywords}
+
+\section{Introduction}
+Every lithium-ion battery loses capacity as it ages. The state of health (SoH) is the capacity left as a percentage of the rated capacity; the NASA experiments used here treat 70\% as end of life \cite{nasa}. A battery's SoH tells an operator how much energy remains and when it must be replaced, but observing SoH directly requires a complete, controlled discharge, which a battery in service rarely receives. SoH must therefore be inferred from signals that are recorded during normal operation.
+
+Charging is a natural source of those signals. A charger applies the same current and voltage limits each time, so the time a cell takes to pass through a fixed voltage window reflects its condition. Data-driven estimators built on this idea are common, but they are usually scored by shuffling the cycles of every test cell into training and test sets. Each test cycle then sits beside training cycles from the same cell, so the model can learn to recognize the cell as well as to read its health. A model that does well on such a split may do poorly on a battery it has never seen, and that is the case a battery-management system faces in practice.
+
+This project asks a stricter question: how accurately can a model estimate the SoH of a cell it was not trained on, from a partial charging curve? We compare four model types on four cells, using leave-one-cell-out evaluation throughout, and we measure the gap between that test and the usual random split. We then extend the study to a fifth cell as a pilot. The project takes up the state-of-health problem that an earlier ECE 5831 battery project set aside when its simulation-based approach proved too slow \cite{earlier}.
+
+\section{Related Work}
+The NASA Ames battery aging experiments \cite{nasa} are the source of the data used here; they include charge and discharge records for lithium-ion cells cycled under several temperatures and currents. A public CSV repackaging of the same experiments is available on Kaggle \cite{kaggle}, which we use directly. Our starting point was a prior ECE 5831 project that used a feed-forward network with hidden layers of 20, 10 and 5 units on charging indicators \cite{earlier}. We keep that architecture and its inputs as one of our four models, so that its performance can be compared fairly under the stricter evaluation.
+
+Le and Nguyen \cite{le} compare charging-phase health indicators for SoH estimation under cross-battery validation, where the test battery is excluded from training. Their study addresses the same question of how well a model transfers to a new battery. Our contribution is a controlled comparison of four model families on the same inputs, scored by leave-one-cell-out and by a random split, with a measured gap between the two. We also report how the ranking changes when one more cell is added.
+
+A second public dataset of 279 commercial 21700 cells, with raw charging and reference-test data, was published by Stroebl et al. \cite{stroebl}. We did not analyze it in this project. Its files are raw time series, so an extraction step would be needed before the same pipeline could be applied. We identify it as the most useful next test of the conclusions.
+
+\section{Methodology}
+
+\subsection{Dataset}
+We use four of the 34 cells in the NASA dataset: B0005, B0006, B0007 and B0018. They were tested at 24\,$^\circ$C under one procedure: charge at a constant 1.5\,A to 4.2\,V, hold 4.2\,V until the current falls to 20\,mA, discharge at 2\,A to a cut-off voltage, and repeat until the capacity reaches 1.4\,Ah (70\% of the 2\,Ah rating). The cells were discharged to different cut-off voltages (2.2 to 2.7\,V), which changes the measured capacity for a given charge. Each discharge gives a measured SoH for its cycle. Of 636 cycles, 624 have a valid charge record that passes through the 3.95--4.15\,V window and are used. Table~\ref{tab:cells} summarizes the cells.
+
+\begin{table}[t]
+\caption{The four main cells. ``Usable'' cycles pass the charge-record rule.}
+\label{tab:cells}
+\centering
+\begin{tabular}{lrrrrr}
+\toprule
+Cell & Cycles & Usable & Cut-off (V) & Start (Ah) & End (Ah)\\
+\midrule
+B0005 & 168 & 165 & 2.7 & 1.856 & 1.325\\
+B0006 & 168 & 165 & 2.5 & 2.035 & 1.186\\
+B0007 & 168 & 165 & 2.2 & 1.891 & 1.432\\
+B0018 & 132 & 129 & 2.5 & 1.855 & 1.341\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figs/fig1_capacity_fade.png}
+\caption{Capacity fade of the four cells. The cells start at different capacities and fade at different rates; the upward jumps follow rest periods.}
+\label{fig:fade}
+\end{figure}
+
+\subsection{Label and Inputs}
+The label of a cycle is its measured discharge capacity divided by 2.0\,Ah, in percent. The inputs come only from the charge immediately before that discharge, and only from the part every charge passes through: the constant-current stretch from 3.95 to 4.15\,V and the constant-voltage taper after it. Three forms of input are used:
+\begin{itemize}
+\item \textbf{Indicators (7):} seconds from 3.95 to 4.05\,V, from 4.05 to 4.15\,V and from 4.15\,V to the start of constant voltage; seconds in constant voltage for the current to fall to 1.0, 0.5 and 0.25\,A; and the temperature rise across the window.
+\item \textbf{Charging curve:} voltage and current sampled every 10\,s for 60\,min from the moment the cell reaches 3.95\,V ($360 \times 2$ values).
+\item \textbf{History:} the seven indicators of the last five cycles of the same cell, the current cycle last.
+\end{itemize}
+
+\subsection{Models}
+We compare four models. Linear regression on the indicators is the baseline. A feed-forward network with hidden layers of 20, 10 and 5 units operates on the indicators, following the earlier project \cite{earlier}. A one-dimensional convolutional network (three convolution layers, global average pooling, one dense layer) operates on the charging curve. A long short-term memory (LSTM) network operates on the five-cycle history. The networks are trained with Adam on the mean squared error, using Keras. Inputs and targets are standardized with training data only.
+
+\subsection{Evaluation}
+\textbf{Unseen cell (leave-one-cell-out).} We train on three cells and test on the fourth, and repeat for all four rotations, so that each cell is the unseen one once. For the networks, four hyperparameter settings and the number of training epochs are chosen by an inner leave-one-cell-out over the three training cells, with each inner cell serving once as the validation set for early stopping. The model is then refitted on all three training cells and scored on the unseen cell, averaged over five random initializations.
+
+\textbf{Random split.} The same models are trained on a random 70/30 split of all cycles, averaged over five splits, with early stopping on 15\% of the training rows.
+
+Errors are reported in SoH points (1 point equals 0.02\,Ah): RMSE, mean absolute error (MAE) and the largest single error. Two reference inputs are scored the same way but are not fair partial-charge inputs: the cycle number alone, and the total constant-current charging time, which needs a charge from an empty cell. The test cell is never used for training, tuning or scaling, and nothing from the discharge being predicted is used as an input.
+
+\section{Results}
+
+\subsection{Random Split versus Unseen Cell}
+Table~\ref{tab:all} gives every model on both tests. On unseen cells, linear regression is the best model, with an RMSE of 2.66. The feed-forward network is the best neural network at 2.89, and no neural network beats the linear baseline. On the random split the order changes: the LSTM reaches 0.54 and the feed-forward network 0.72, against 1.62 for the linear baseline. Figure~\ref{fig:gap} shows the gap for each model; for the four main models it ranges from 1.6$\times$ to 5.8$\times$.
+
+\begin{table}[t]
+\caption{All models on both tests, four cells. RMSE in SoH points; lower is better. Reference rows in italics.}
+\label{tab:all}
+\centering
+\begin{tabular}{lrrr}
+\toprule
+Model & Random RMSE & Unseen RMSE & Unseen MAE\\
+\midrule
+\textit{Cycle count (ref.)} & \textit{3.60} & \textit{4.47} & \textit{4.08}\\
+\textit{Full charge time (ref.)} & \textit{0.97} & \textit{1.32} & \textit{1.06}\\
+Linear regression & 1.62 & \textbf{2.66} & 2.17\\
+Feed-forward network & 0.72 & 2.89 & 2.48\\
+1D CNN (curve) & 1.98 & 3.35 & 2.94\\
+LSTM (5-cycle history) & 0.54 & 3.10 & 2.68\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figs/fig2_random_vs_unseen.png}
+\caption{The same models on a random split (light) and on a held-out cell (dark). Every model looks better on the random split.}
+\label{fig:gap}
+\end{figure}
+
+\subsection{Per-Cell Errors}
+Table~\ref{tab:percell} gives the unseen-cell RMSE for each held-out cell. The feed-forward network beats the linear baseline on three of the four cells. On B0018 it reaches 6.24 against 2.45, and this one cell decides its average. Figure~\ref{fig:pred} shows why. The network's B0018 predictions form a sawtooth: B0018 was tested months after the other cells with impedance checks between steps, so its inputs jump from cycle to cycle, and the network follows those jumps while the linear model is damped.
+
+\begin{table}[t]
+\caption{Unseen-cell RMSE per held-out cell, averaged over seeds.}
+\label{tab:percell}
+\centering
+\begin{tabular}{lrrrrr}
+\toprule
+Model & B0005 & B0006 & B0007 & B0018 & Mean\\
+\midrule
+Linear regression & 1.23 & 4.44 & 2.51 & 2.45 & 2.66\\
+Feed-forward & 1.03 & 2.34 & 1.95 & 6.24 & 2.89\\
+1D CNN & 2.47 & 3.26 & 3.66 & 4.02 & 3.35\\
+LSTM & 1.34 & 4.97 & 2.23 & 3.85 & 3.10\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figs/fig3_predictions_per_cell.png}
+\caption{Held-out predictions of the linear baseline and the feed-forward network against measured SoH, one panel per unseen cell.}
+\label{fig:pred}
+\end{figure}
+
+\subsection{Input Importance}
+Removing the time from 3.95 to 4.05\,V raises the linear model's unseen-cell error from 2.66 to 6.35, the largest effect of any input. Removing the other indicators changes the error by less than 1.5 points for the linear model (Fig.~\ref{fig:ablation}). For the feed-forward network, removing an input sometimes lowers the error, which suggests that with four training cells the extra inputs give the network room to fit cell-specific detail.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figs/fig5_input_ablation.png}
+\caption{Unseen-cell RMSE change when each indicator is removed. Positive values mean the input helped.}
+\label{fig:ablation}
+\end{figure}
+
+\subsection{Pilot: Five Cells}
+We added cell B0036, the only other cell in the dataset that uses the same charging protocol, to test whether the ranking holds. This pilot used reduced hyperparameter search and two seeds, so it is not directly comparable to the final four-cell results. On five cells, the LSTM reaches 2.29 and the 1D CNN 2.87 on unseen cells, against 3.35 for the linear baseline. Per-cell results show that B0036 is the hardest cell for the linear and feed-forward models (errors of 6.11 and 8.40). The reversal therefore depends mainly on which cells are held out, which is the central caution of this study. A full five-cell run is needed before either ranking can be claimed.
+
+\section{Discussion}
+Three observations stand out. First, the evaluation method decides what a model seems to be worth. Every model scored 1.6 to 5.8 times worse on an unseen cell than on a random split, and the most flexible models lost the most. A random split lets a model learn each cell's quirks and be tested on them, so only the unseen-cell score describes a new battery.
+
+Second, a good input matters more than model capacity on four cells. Seven numbers read from a partial charge, mostly the time to climb from 3.95 to 4.05\,V, let plain linear regression reach 2.66 SoH points on an unseen cell. The neural networks had little to add on this amount of data.
+
+Third, the ranking is not stable across cell sets. Adding one cell reversed it. With only four training cells in each rotation, a model cannot learn how cells differ, and one unusual cell moves every average. The fifth-cell pilot is evidence of this fragility, not a replacement for the four-cell result.
+
+The study has several limitations. All cells are 18650-size cells aged in a laboratory in 2008 under one charging procedure, so the numbers do not transfer directly to other batteries. The four-cell results are final, but the five-cell results are from a reduced search with two seeds. Each unseen-cell score rests on one cell. Two cells were discharged to different cut-off voltages, and B0018 was tested with impedance checks between steps; the study does not correct for either. Neural-network results can vary by a few tenths between machines.
+
+\section{Conclusions and Future Work}
+We estimated battery SoH from partial charging sessions and evaluated four models on cells they were not trained on. On four cells, linear regression on seven charging indicators is the best model, with an RMSE of 2.66 SoH points, and no neural network beats it. The random split overstates accuracy by a factor of 1.6 to 5.8, so SoH estimators intended for new batteries should be scored on unseen cells. The five-cell pilot shows that the choice of test cells can flip the ranking.
+
+Next steps are: (1) a full five-cell run with the complete hyperparameter search and five seeds; (2) the 4\,A and 4\,$^\circ$C cells, which need separate treatment because their test conditions differ; (3) analysis of the Stroebl et al. dataset \cite{stroebl}, which tests the conclusions on a different cell format and a much larger number of cells; and (4) remaining-useful-life prediction, which uses the same inputs.
+
+\begin{thebibliography}{1}
+\bibitem{nasa} B. Saha and K. Goebel, ``Battery Data Set,'' NASA Prognostics Data Repository, NASA Ames Research Center, Moffett Field, CA, 2007.
+\bibitem{kaggle} P. Fleith, ``NASA Battery Dataset,'' Kaggle. [Online]. Available: \url{https://www.kaggle.com/datasets/patrickfleith/nasa-battery-dataset}
+\bibitem{earlier} RouzbehHaghighi, ``ECE-5831\_Final\_Project,'' GitHub repository, Dec. 2023. [Online]. Available: \url{https://github.com/RouzbehHaghighi/ECE-5831_Final_Project}
+\bibitem{le} H. H. Le and K.-A. Nguyen, ``Charging phase health indicators for battery state-of-health estimation: a systematic comparison of CC, CV, and combined approaches under cross-battery validation,'' \emph{Eksploatacja i Niezawodność -- Maintenance and Reliability}, vol. 28, no. 4, 2026.
+\bibitem{stroebl} F. Stroebl, R. Petersohn, B. Schricker \emph{et al.}, ``A multi-stage lithium-ion battery aging dataset using various experimental design methodologies,'' \emph{Scientific Data}, vol. 11, art. 1020, 2024. Data: figshare, doi:10.6084/m9.figshare.25975315.
+\end{thebibliography}
+
+\end{document}
