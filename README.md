@@ -8,8 +8,8 @@ Estimates a lithium-ion cell's **state of health** (SoH, the capacity left as a 
 
 ## Links
 
-- **Presentation slides:** [ADD LINK]
-- **Final report:** [ADD LINK] (the report is in `report/` once added)
+- **Presentation slides:** https://docs.google.com/presentation/d/1icsinJmc9e-IGiBZblU2yKlOl0QxmiuN/edit?usp=drive_link&ouid=110620004818315125408&rtpof=true&sd=true
+- **Final report:** https://drive.google.com/file/d/1L24FgTyRsinX4BEIRxnNIt2WIid_ufr1/view?usp=drive_link
 - **Dataset:** NASA Battery Dataset on Kaggle, by P. Fleith: https://www.kaggle.com/datasets/patrickfleith/nasa-battery-dataset
 - **Walkthrough notebook (executed):** [`final-project.ipynb`](final-project.ipynb)
 
