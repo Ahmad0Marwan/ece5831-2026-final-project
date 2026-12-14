@@ -4,7 +4,7 @@ ECE 5831 · Fall 2026 · Final project
 
 Estimates a lithium-ion cell's **state of health** (SoH, the capacity left as a percentage of its 2.0 Ah rating) from one partial charging session, and scores every model on a **cell it was never trained on**, not on a random split of cycles.
 
-**Team:** Ahmad Almahaini · [Teammate 2] · [Teammate 3]
+**Team:** Ahmad Almahaini · Raima Arif · Tarek Obeid
 
 ## Links
 
